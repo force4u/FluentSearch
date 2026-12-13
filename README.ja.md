@@ -3,6 +3,8 @@
 [English](README.md) | 日本語
 
 Microsoft の `fluentui-system-icons` フォントを使って、オブジェクト名からアイコン文字を検索・コピーするための小さな macOS アプリ。PowerPoint 等にアイコン文字を貼り付けて利用することを目的としています。
+<img width="480" alt="20261213180300-14441078@2" src="https://github.com/user-attachments/assets/dd04c41a-8a61-47c6-96bc-34b3cd1872b7" />
+
 
 - バージョン: 1.0
 - バンドルID: `com.cocolog-nifty.quicktimer.FluentSystemIconsPicker`
