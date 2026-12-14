@@ -1,7 +1,7 @@
 Fluent Search
 
 [English](README.md) | 日本語
-
+<img width="480" alt="20261214213954-14401024@2" src="https://github.com/user-attachments/assets/f71a2a11-ba13-4531-a7c1-8d52c1c3ccaf" />
 Fluent UI System Icons のフォントと JSON マッピングを使って、  
 目的のアイコン文字を検索して選び、コピーするための macOS アプリです。
 
