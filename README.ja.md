@@ -1,98 +1,207 @@
-# FluentSystemIconsPicker
+Fluent Search
 
 [English](README.md) | 日本語
 
-Microsoft の `fluentui-system-icons` フォントを使って、オブジェクト名からアイコン文字を検索・コピーするための小さな macOS アプリ。PowerPoint 等にアイコン文字を貼り付けて利用することを目的としています。
-<img width="480" alt="20261213180300-14441078@2" src="https://github.com/user-attachments/assets/dd04c41a-8a61-47c6-96bc-34b3cd1872b7" />
+Fluent UI System Icons のフォントと JSON マッピングを使って、  
+目的のアイコン文字を検索して選び、コピーするための macOS アプリです。
 
+PowerPoint、Keynote、Word、メモ、デザイン資料などに、Fluent UI の記号文字を貼り付ける用途を想定しています。
 
-- バージョン: 1.0
-- バンドルID: `com.cocolog-nifty.quicktimer.FluentSystemIconsPicker`
-- ビルドすると `FluentSystemIconsPicker.app` ができる
-- ライセンス: CC0 1.0（パブリックドメイン）※ただし Fluent UI System Icons のフォントおよび JSON データは別ライセンスです
-
----
-
-## ⚠️ このアプリは Gemini が作りました
-
-**アプリアイコンを除き、ソースコードも、この README も、すべて AI の Gemini（Google）が書いたものです。**
-作者（人間）は、仕様を決めて、実機で動作確認をして、不具合の報告をしました。コードを書いたのはすべて Gemini です。
-
-- 作成時のモデル: Gemini 3 Flash
-- Gemini は、このアプリをビルドも実行もできない環境でコードを書きました。ビルドと動作確認は、すべて作者の Mac での手作業です。
-- そのため、バグがあるかもしれません。使うときは、自己責任でお願いします。
+- プロジェクト名: Fluent Search
+- アプリ名: Fluent Search
+- ビルド環境: Xcode / macOS / Swift
+- ライセンス: CC0 1.0 Universal (Public Domain)
 
 ---
 
-## なんのためのアプリ?
+⚠️ このアプリは Rakuten AI が書きました
 
-PowerPoint などの資料作成ソフトで `fluentui-system-icons`（アイコンフォント）を使う際、`ic_fluent_bot_sparkle_48_filled` や `ic_fluent_access_time_20_filled` といったアイコン名に対応する Unicode 文字を入力する必要があります。
+ソースコードも、この README も、Rakuten AI が作成しました。  
+人間の作者は、要件を決め、実機でビルドし、動作確認を行い、必要に応じて修正方針を判断しています。  
+実装コードの主な作成は Rakuten AI によるものです。
 
-このアプリは、バンドル内の `Contents/Resources/json/` にあるマッピング用 JSON を起動時に読み込み、検索したアイコン名に対応する文字を 4 種類のフォントスタイルそれぞれで描画・表示して、`⌘C` でコピーできるようにする自分用の支援ツールです。
+- Rakuten AI は、このアプリを実際にビルド・実行できる環境を持たない状態でコードを生成しています。
+- そのため、最終的な動作確認は人間の環境で行っています。
+- 実用上は動作していても、環境差分による不具合が残っている可能性はあります。
+- 利用・改変・再配布は自由ですが、無保証です。
 
-## 前提条件
+---
 
-macOS に以下の `fluentui-system-icons` フォントがインストールされている前提で動作します。
+これは何をするアプリ?
 
-- `FluentSystemIcons-Filled`
-- `FluentSystemIcons-Light`
-- `FluentSystemIcons-Regular`
-- `FluentSystemIcons-Resizable`
+fluentui-system-icons のフォントと JSON データを使い、  
+Fluent UI System Icons に対応する文字そのものを検索・表示・選択・コピーするためのツールです。
 
-## できること
+たとえば JSON に次のような対応があります。
 
-| 機能・表示 | 動き |
+    "ic_fluent_access_time_20_filled": 57344
+
+このとき、検索欄に ic_fluent_access_time_20_filled と入力すると、  
+対応する Unicode の文字を表示し、その文字を選択してコピーできます。
+
+また、save のような部分一致でも検索でき、該当するアイコン文字を一覧表示できます。
+
+このアプリの主目的は、アイコン名を一覧することではなく、文字を素早く取り出してコピーすることです。
+
+---
+
+できること
+
+| 機能 | 内容 |
 |---|---|
-| **テキスト入力・検索** | アイコン名（例: `ic_fluent_access_time_20_filled`）または部分キーワード（例: `save`）を入力して検索できる |
-| **検索ボタンの制御** | 入力が 2 文字以下の場合、除外語（`ic` / `fluent` / `ic_` / `ic_fluent` / `_` など）の場合、または JSON 内に一致するキーがない場合は検索ボタンを押せない |
-| **4 スタイル同時出力** | `FluentSystemIcons-Filled` / `Light` / `Regular` / `Resizable` の 4 欄それぞれに対応するグリフ文字を表示する |
-| **コピー（`⌘C`）** | 各出力欄の文字を選択して `⌘C` でコピーし、PowerPoint 等へ貼り付けられる |
-| **フォールバック表示** | フォントが読み込めない場合は `?`、JSON に一致がない場合は `〓` を表示する |
-| **ウィンドウを閉じたら終了** | メインウィンドウを閉じるとアプリケーション自体も終了する |
+| 完全一致検索 | キー名が完全一致した場合、その文字を表示 |
+| 部分一致検索 | 入力文字列を含むキーを一覧表示 |
+| AND検索 | スペース区切りで複数語を指定可能 |
+| 種別切り替え | Resizable / Regular / Filled / Light を切り替え |
+| グリッド表示 | 結果を文字だけのマス目状で表示 |
+| 選択表示 | 選択中のアイコンに対応するキー名を画面内に表示 |
+| コピー | Command + C で選択文字をコピー |
+| RTFコピー | 可能な範囲でフォント情報付きの RTF としてクリップボードに格納 |
+| 複数選択 | クリック、ドラッグ、Shift、Command で複数選択可能 |
+| 全選択 | Command + A で表示中の結果を全選択可能 |
 
-## 同梱する JSON リソース
+---
 
-起動時に `Contents/Resources/json/` 内の以下のファイルを読み込みます。
+画面の構成
 
-- `FluentSystemIcons-Filled.json`
-- `FluentSystemIcons-Light.json`
-- `FluentSystemIcons-Regular.json`
-- `FluentSystemIcons-Resizable.json`
+アプリは 1 ウィンドウだけを持つ、シンプルな固定サイズの macOS アプリです。
 
-## 動作環境
+- ウィンドウサイズ: 720 × 512
+- メインウィンドウを閉じるとアプリケーション終了
+- 上部: 検索入力欄と検索ボタン
+- 中段: Resizable / Regular / Filled / Light の切り替え
+- 下部: アイコン文字の出力グリッド
+- 最下部: 選択中キー名や状態表示
 
-- macOS 27 以降（Apple Silicon 前提）
-- ビルドには Xcode が必要です
+結果表示は縦スクロールのみで、横スクロールしない前提です。
 
-## ビルド方法
+---
 
-1. このリポジトリの Xcode プロジェクトを開く
-2. 4 つの `FluentSystemIcons-*.json` を入れた `json` フォルダがターゲットの **Copy Bundle Resources** に含まれていることを確認する
-3. Signing は **Sign to Run Locally**（ad-hoc 署名）のまま、`⌘R` でビルド・実行する
+必要なファイル
 
-Apple Developer Program への登録はいりません。自分の Mac でビルドして使う前提です。
+アプリは、起動時に Fluent UI System Icons の JSON ファイルを読み込みます。
 
-## ソースの構成
+想定しているファイルは次の4つです。
+
+- FluentSystemIcons-Filled.json
+- FluentSystemIcons-Light.json
+- FluentSystemIcons-Regular.json
+- FluentSystemIcons-Resizable.json
+
+これらはアプリ内の Contents/Resources/json に配置されている前提です。
+
+---
+
+フォントについて
+
+このアプリは、Fluent UI System Icons のフォントがすでにインストールされている前提で作られています。
+
+- フォントが見つかれば、対応する文字をそのフォントで描画します
+- フォント名の揺れにある程度対応するようにしています
+- フォントが解決できない場合は、代替表示として ? を出す設計です
+
+このアプリ自体は、フォントファイルを同梱・配布するものではありません。
+
+---
+
+検索仕様
+
+- 3文字未満の入力では検索ボタンは無効
+- 前後の空白は無視
+- 大文字・小文字は区別しない
+- スペース区切りで AND 検索
+- 完全一致があれば、部分一致より完全一致を優先
+- 一致しない場合は 〓 を表示
+
+並び順は、基本的にキー名の昇順です。
+
+---
+
+コピーについて
+
+このアプリの中心機能はコピーです。
+
+- 選択した文字を Command + C でコピーできます
+- 可能な場合は、RTF とプレーンテキストの両方をクリップボードに入れます
+- そのため、貼り付け先によってはフォント情報付きで受け取れる場合があります
+- 複数選択した場合は、表示順で連結した文字列をコピーします
+
+PowerPoint などへの貼り付けを主な用途として想定していますが、  
+貼り付け先アプリ側がフォント情報をどう扱うかは、それぞれのアプリの実装に依存します。
+
+---
+
+実装メモ
+
+このアプリは Swift で書かれた macOS アプリで、UI の中核は AppKit ベースです。
+
+理由は次の通りです。
+
+- 細かい選択制御をしたい
+- Command + C / Command + A を自然に扱いたい
+- RTF を含むクリップボード処理を明示的に行いたい
+- グリッド状の独自描画を素直に実装したい
+
+見た目はシンプルですが、  
+「文字を探して、選んで、コピーする」操作を軽くすることを優先しています。
+
+---
+
+動作環境
+
+- macOS
+- Xcode
+- Swift
+
+実装時点では、作者の環境でのビルドと手動テストが前提です。  
+すべての macOS / Xcode バージョンでの動作保証はありません。
+
+---
+
+ビルド方法
+
+1. Xcode でプロジェクトを開く
+2. 必要な JSON ファイルがリソースに含まれていることを確認する
+3. Fluent UI System Icons のフォントが macOS にインストールされていることを確認する
+4. Run で起動する
+
+---
+
+ソース構成の例
 
 | ファイル | 役割 |
 |---|---|
-| `FluentSystemIconsPickerApp.swift` | アプリの起動エントリポイント |
-| `ContentView.swift` | `FluentIconLookupViewModel`（フォント確認、JSON 読み込み、検索フィルタリング）と SwiftUI / `NSTextView` 出力 UI |
+| FluentSearchApp.swift | アプリの起動 |
+| ContentView.swift | メイン画面、検索 UI、表示制御 |
+| Resources/json/...` | アイコン名とコードポイントの対応表 |
 
-## 既知の注意点
+実際の構成は、開発中に調整されることがあります。
 
-- 動作確認は、作者の Mac（macOS 27）でしかしていません。ほかの環境では動く保証がありません。
-- PowerPoint 等へ貼り付けたあとは、貼り付け先のテキストフォントを対応する `FluentSystemIcons-*` に設定するとアイコンとして表示されます。
+---
 
-## ライセンスと第三者著作物について
+既知の注意点
 
-### 1. 本アプリケーションのソースコード・ドキュメント（CC0 1.0）
-[CC0 1.0 Universal](https://creativecommons.org/publicdomain/zero/1.0/deed.ja)。
-本リポジトリに含まれるオリジナルのソースコードおよびドキュメントについては、著作権などの権利を可能な範囲で放棄しています。コピー、改変、再配布、商用利用など、断りなく自由にどうぞ。無保証です。
+- 実装と検証は主に手動です
+- 環境によってはフォント名の差異があるかもしれません
+- 貼り付け先によっては、RTF のフォント情報が期待どおりに反映されない場合があります
+- JSON の版とフォントの版が一致していないと、意図しない文字が表示される可能性があります
+- このアプリは入力支援ツールであり、Fluent UI アイコン体系そのものを管理するものではありません
 
-### 2. Fluent UI System Icons について（別ライセンス）
-**Fluent UI System Icons** のフォントファイル（`FluentSystemIcons-*.ttf`）およびマッピング用 JSON ファイル（`FluentSystemIcons-*.json`）は **Microsoft Corporation** の著作物であり、**CC0 の対象外**です。これらのファイルには Microsoft のライセンス（MIT License）が適用されます。
-- ライセンス原文: https://github.com/microsoft/fluentui-system-icons/blob/main/LICENSE
+---
 
-### 3. AI（機械学習）による利用について
-本リポジトリのオリジナルコードおよび文章を AI モデルのトレーニングや学習データとして使用することを歓迎します。学習した AI モデルが本ソフトウェアと同一または実質的に類似する内容を出力する場合は、エンドユーザーに対して本リポジトリへのリンクやクレジットを明示するよう求めます。
+ライセンス
+
+[CC0 1.0 Universal](https://creativecommons.org/publicdomain/zero/1.0/deed.ja)
+
+可能な範囲で著作権および関連する権利を放棄します。  
+コピー、改変、再配布、商用利用を含め、自由に利用してください。  
+無保証です。
+
+---
+
+謝辞
+
+- Fluent UI System Icons を公開している Microsoft
+- 実機で要件整理、ビルド、検証、調整を行った作者
+- 実装と README 草案の作成を支援した Rakuten AI
+

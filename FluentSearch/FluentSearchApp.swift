@@ -1,10 +1,12 @@
 import SwiftUI
 
-@main struct MyApp: App {
+@main
+struct FluentSearchApp: App {
     var body: some Scene {
-        WindowGroup {
+        Window("Fluent Search", id: "main") {
             ContentView()
         }
-        .windowResizability(.contentSize)
+        .windowStyle(.titleBar)
+        .defaultSize(width: 720, height: 480)
     }
 }
