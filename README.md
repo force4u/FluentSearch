@@ -1,8 +1,12 @@
 
 Fluent Search
 
-English | [日本語](README.ja.md)
-<img width="480" alt="20261214213954-14401024@2" src="https://github.com/user-attachments/assets/f71a2a11-ba13-4531-a7c1-8d52c1c3ccaf" />
+English | [日本語](README.ja.md)  
+
+  
+<img width="480" alt="20261214213954-14401024@2" src="https://github.com/user-attachments/assets/f71a2a11-ba13-4531-a7c1-8d52c1c3ccaf" />  
+
+    
 A macOS app for searching, selecting, and copying Fluent UI System Icons as text characters using Fluent UI System Icons fonts and JSON mappings.
 
 It is intended for workflows such as pasting icon characters into PowerPoint, Keynote, Word, notes, mockups, and design documents.
