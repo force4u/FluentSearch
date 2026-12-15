@@ -1,6 +1,9 @@
 import SwiftUI
 import AppKit
 
+// Fluent Search
+// RAKUTEN AI と一緒に作りました。
+// アイデアとサジェスト辞書に、AIの実装サポートを添えて。
 // MARK: - SwiftUIの入口
 
 @MainActor
@@ -840,6 +843,7 @@ private final class FluentPanelView: NSView, NSTextFieldDelegate {
         )
 
         updateSearchButtonState()
+        runSearch(nil)
     }
 
     // MARK: テキスト入力
