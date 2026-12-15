@@ -95,6 +95,8 @@ private struct IconItem {
             return nil
         }
 
+        let lowerKey = key.lowercased()
+
         let separatedKey = key
             .replacingOccurrences(
                 of: "(?<=[A-Z])(?=[A-Z][a-z])",
@@ -113,9 +115,17 @@ private struct IconItem {
             )
             .lowercased()
 
+        let compactKey = separatedKey
+            .replacingOccurrences(of: " ", with: "")
+
         self.key = key
-        self.searchKey = key.lowercased()
-        self.searchText = key.lowercased() + " " + separatedKey
+        self.searchKey = lowerKey
+        self.searchText = [
+            lowerKey,
+            separatedKey,
+            compactKey
+        ].joined(separator: " ")
+
         self.codePoint = codePoint
         self.character = String(scalar)
     }
@@ -515,10 +525,34 @@ private final class FluentPanelView: NSView, NSTextFieldDelegate {
             do {
                 let data = try Data(contentsOf: url)
 
-                let mapping = try JSONDecoder().decode(
+                let decoder = JSONDecoder()
+                let mapping: [String: UInt32]
+
+                if let numericMapping = try? decoder.decode(
                     [String: UInt32].self,
                     from: data
-                )
+                ) {
+                    // Fluent System Icons：数値形式
+                    mapping = numericMapping
+                } else {
+                    // Segoe Fluent Icons：16進数の文字列形式
+                    let hexMapping = try decoder.decode(
+                        [String: String].self,
+                        from: data
+                    )
+
+                    mapping = try hexMapping.mapValues { value in
+                        guard let codePoint = UInt32(value, radix: 16) else {
+                            throw DecodingError.dataCorrupted(
+                                .init(
+                                    codingPath: [],
+                                    debugDescription: "不正な16進数です: \(value)"
+                                )
+                            )
+                        }
+                        return codePoint
+                    }
+                }
 
                 var parsedItems: [IconItem] = []
                 parsedItems.reserveCapacity(mapping.count)
@@ -938,6 +972,10 @@ private final class FluentPanelView: NSView, NSTextFieldDelegate {
         let style = currentStyle
         let items = searchResults[style] ?? []
 
+        print("TAB:", style.rawValue)
+        print("ALL :", allItems[style]?.count ?? -1)
+        print("HIT :", searchResults[style]?.count ?? -1)
+        
         copyNotice = nil
 
         grid.setContents(
