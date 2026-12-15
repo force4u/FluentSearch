@@ -3,6 +3,7 @@ import AppKit
 
 // MARK: - SwiftUIの入口
 
+@MainActor
 struct ContentView: View {
     var body: some View {
         FluentPanel()
@@ -10,6 +11,7 @@ struct ContentView: View {
     }
 }
 
+@MainActor
 private struct FluentPanel: NSViewRepresentable {
     func makeNSView(context: Context) -> FluentPanelView {
         FluentPanelView(frame: .zero)
@@ -30,53 +32,49 @@ private enum IconStyle: String, CaseIterable {
     case regular = "Regular"
     case filled = "Filled"
     case light = "Light"
-    case segoeUISymbol = "SegoeUI Symbol"
     case segoeFluent = "Segoe Fluent"
 
     var resourceName: String {
         switch self {
-        case .resizable, .regular, .filled, .light:
-            return "FluentSystemIcons-\(rawValue)"
-
-        case .segoeUISymbol:
-            return "segoe-ui-symbol-font"
-
+        case .resizable:
+            return "FluentSystemIcons-Resizable"
+        case .regular:
+            return "FluentSystemIcons-Regular"
+        case .filled:
+            return "FluentSystemIcons-Filled"
+        case .light:
+            return "FluentSystemIcons-Light"
         case .segoeFluent:
-            return "segoe-fluent-icons-font"
+            return "SegoeFluentIcons"
         }
     }
 
-    var usesHexCodepoint: Bool {
+    var resourceCandidates: [String] {
         switch self {
-        case .segoeUISymbol, .segoeFluent:
-            return true
-
-        case .resizable, .regular, .filled, .light:
-            return false
+        case .segoeFluent:
+            return [
+                "SegoeFluentIcons",
+                "Segoe Fluent Icons"
+            ]
+        default:
+            return [resourceName]
         }
     }
 
     var fontCandidates: [String] {
         switch self {
-        case .resizable, .regular, .filled, .light:
-            let baseName = resourceName
-
-            return [
-                baseName,
-                "\(baseName)-Regular",
-                "\(baseName) Regular"
-            ]
-
-        case .segoeUISymbol:
-            return [
-                "SegoeUISymbol",
-                "Segoe UI Symbol"
-            ]
-
         case .segoeFluent:
             return [
                 "SegoeFluentIcons",
-                "Segoe Fluent Icons"
+                "Segoe Fluent Icons",
+                "SegoeFluentIcons-Regular",
+                "Segoe Fluent Icons Regular"
+            ]
+        default:
+            return [
+                resourceName,
+                "\(resourceName)-Regular",
+                "\(resourceName) Regular"
             ]
         }
     }
@@ -85,6 +83,7 @@ private enum IconStyle: String, CaseIterable {
 private struct IconItem {
     let key: String
     let searchKey: String
+    let searchText: String
     let codePoint: UInt32
     let character: String
 
@@ -93,64 +92,65 @@ private struct IconItem {
             return nil
         }
 
+        let separatedKey = key
+            .replacingOccurrences(
+                of: "(?<=[A-Z])(?=[A-Z][a-z])",
+                with: " ",
+                options: .regularExpression
+            )
+            .replacingOccurrences(
+                of: "(?<=[a-z0-9])(?=[A-Z])",
+                with: " ",
+                options: .regularExpression
+            )
+            .replacingOccurrences(
+                of: "[-_]+",
+                with: " ",
+                options: .regularExpression
+            )
+            .lowercased()
+
         self.key = key
-        self.searchKey = Self.makeSearchKey(from: key)
+        self.searchKey = key.lowercased()
+        self.searchText = key.lowercased() + " " + separatedKey
         self.codePoint = codePoint
         self.character = String(scalar)
     }
-
-    private static func makeSearchKey(from key: String) -> String {
-        var separated = ""
-
-        for scalar in key.unicodeScalars {
-            let string = String(scalar)
-
-            if string == "_" || string == "-" || string == "." || string == "/" {
-                separated.append(" ")
-                continue
-            }
-
-            if scalar.properties.isUppercase && !separated.isEmpty {
-                let last = separated.last
-                if last != " " {
-                    separated.append(" ")
-                }
-            }
-
-            separated.append(string)
-        }
-
-        let spaced = separated
-            .lowercased()
-            .replacingOccurrences(of: "  ", with: " ")
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-
-        let compact = key
-            .lowercased()
-
-        return spaced + " " + compact
-    }
 }
+
+private struct SuggestionWord {
+    let text: String
+    let searchText: String
+}
+
 // MARK: - メイン画面
 
+@MainActor
 private final class FluentPanelView: NSView, NSTextFieldDelegate {
-    private let tabStyles: [IconStyle] = IconStyle.allCases.filter {
-        $0 != .segoeUISymbol
-    }
+    private let minimumQueryLength = 2
+    private let maximumSuggestionCount = 8
+
     private let queryField = NSTextField()
     private let searchButton = NSButton()
     private let hintLabel = NSTextField(labelWithString: "")
     private let tabs = NSSegmentedControl()
 
     private let iconScrollView = IconScrollView(frame: .zero)
+
     private let keyLabel = NSTextField(labelWithString: "")
     private let statusLabel = NSTextField(labelWithString: "")
     private let copyButton = NSButton()
+
+    private let suggestionList = SuggestionListView(frame: .zero)
 
     private var allItems: [IconStyle: [IconItem]] = [:]
     private var searchResults: [IconStyle: [IconItem]] = [:]
     private var fonts: [IconStyle: NSFont] = [:]
     private var loadErrors: [IconStyle: String] = [:]
+
+    private var suggestionWords: [SuggestionWord] = []
+    private var suggestionSourceText: String?
+    private var isApplyingSuggestion = false
 
     private var hasSearched = false
     private var copyNotice: String?
@@ -163,12 +163,13 @@ private final class FluentPanelView: NSView, NSTextFieldDelegate {
 
     private var currentStyle: IconStyle {
         let index = tabs.selectedSegment
-        guard tabStyles.indices.contains(index) else {
-               return .resizable
-           }
 
-           return tabStyles[index]
-       }
+        guard IconStyle.allCases.indices.contains(index) else {
+            return .resizable
+        }
+
+        return IconStyle.allCases[index]
+    }
 
     private var normalizedQuery: String {
         queryField.stringValue
@@ -187,9 +188,12 @@ private final class FluentPanelView: NSView, NSTextFieldDelegate {
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
 
+        wantsLayer = true
+
         setupControls()
         setupCallbacks()
         loadResources()
+        loadSuggestions()
         showCurrentResults()
     }
 
@@ -209,45 +213,49 @@ private final class FluentPanelView: NSView, NSTextFieldDelegate {
 
         configuredWindow = targetWindow
 
-        DispatchQueue.main.async { [weak self, weak targetWindow] in
+        DispatchQueue.main.async { [weak self] in
             guard let self = self,
-                  let targetWindow = targetWindow,
-                  self.window === targetWindow else {
+                  let targetWindow = self.window,
+                  self.configuredWindow === targetWindow else {
                 return
             }
 
-            targetWindow.title = "Fluent Search"
-            targetWindow.toolbar = nil
-            targetWindow.titleVisibility = .visible
-            targetWindow.titlebarAppearsTransparent = false
-
-            targetWindow.styleMask = [
-                .titled,
-                .closable,
-                .miniaturizable
-            ]
-
-            targetWindow.collectionBehavior.remove(.fullScreenPrimary)
-            targetWindow.collectionBehavior.remove(.fullScreenAuxiliary)
-            targetWindow.collectionBehavior.insert(.fullScreenNone)
-
-            targetWindow.standardWindowButton(.zoomButton)?.isEnabled = false
-
-            let fixedSize = NSSize(width: 720, height: 512)
-
-            var frame = targetWindow.frame
-            let previousTop = frame.maxY
-
-            frame.size = fixedSize
-            frame.origin.y = previousTop - fixedSize.height
-
-            targetWindow.setFrame(frame, display: true)
-            targetWindow.minSize = fixedSize
-            targetWindow.maxSize = fixedSize
-            targetWindow.center()
-
-            targetWindow.makeFirstResponder(self.queryField)
+            self.configureWindow(targetWindow)
         }
+    }
+
+    private func configureWindow(_ targetWindow: NSWindow) {
+        targetWindow.title = "Fluent Search"
+        targetWindow.toolbar = nil
+        targetWindow.titleVisibility = .visible
+        targetWindow.titlebarAppearsTransparent = false
+
+        targetWindow.styleMask = [
+            .titled,
+            .closable,
+            .miniaturizable
+        ]
+
+        targetWindow.collectionBehavior.remove(.fullScreenPrimary)
+        targetWindow.collectionBehavior.remove(.fullScreenAuxiliary)
+        targetWindow.collectionBehavior.insert(.fullScreenNone)
+
+        targetWindow.standardWindowButton(.zoomButton)?.isEnabled = false
+
+        let fixedSize = NSSize(width: 720, height: 512)
+
+        var frame = targetWindow.frame
+        let previousTop = frame.maxY
+
+        frame.size = fixedSize
+        frame.origin.y = previousTop - fixedSize.height
+
+        targetWindow.setFrame(frame, display: true)
+        targetWindow.minSize = fixedSize
+        targetWindow.maxSize = fixedSize
+        targetWindow.center()
+
+        targetWindow.makeFirstResponder(queryField)
     }
 
     // MARK: 画面構築
@@ -263,6 +271,7 @@ private final class FluentPanelView: NSView, NSTextFieldDelegate {
         queryField.delegate = self
         queryField.target = self
         queryField.action = #selector(runSearch(_:))
+        queryField.cell?.sendsActionOnEndEditing = false
 
         searchButton.title = "検索"
         searchButton.bezelStyle = .rounded
@@ -274,14 +283,11 @@ private final class FluentPanelView: NSView, NSTextFieldDelegate {
         searchButton.isEnabled = false
 
         hintLabel.stringValue =
-            "3文字以上で検索 ／ スペース区切りでAND検索 ／ Returnでも検索"
-
+            "2文字以上で検索 ／ スペース区切りでAND検索 ／ Returnでも検索"
         hintLabel.font = .systemFont(ofSize: 11)
         hintLabel.textColor = .secondaryLabelColor
 
-       // tabs.segmentCount = IconStyle.allCases.count
-        tabs.segmentCount = tabStyles.count
-
+        tabs.segmentCount = IconStyle.allCases.count
         tabs.trackingMode = .selectOne
         tabs.segmentStyle = .rounded
         tabs.segmentDistribution = .fill
@@ -289,8 +295,7 @@ private final class FluentPanelView: NSView, NSTextFieldDelegate {
         tabs.target = self
         tabs.action = #selector(changeTab(_:))
 
-        for (index, style) in tabStyles.enumerated() {
-
+        for (index, style) in IconStyle.allCases.enumerated() {
             tabs.setLabel(style.rawValue, forSegment: index)
         }
 
@@ -300,7 +305,6 @@ private final class FluentPanelView: NSView, NSTextFieldDelegate {
             ofSize: 11,
             weight: .regular
         )
-
         keyLabel.lineBreakMode = .byTruncatingMiddle
         keyLabel.maximumNumberOfLines = 1
 
@@ -315,7 +319,7 @@ private final class FluentPanelView: NSView, NSTextFieldDelegate {
         copyButton.action = #selector(copySelection(_:))
         copyButton.isEnabled = false
 
-        [
+        let controls: [NSView] = [
             queryField,
             searchButton,
             hintLabel,
@@ -324,9 +328,19 @@ private final class FluentPanelView: NSView, NSTextFieldDelegate {
             keyLabel,
             statusLabel,
             copyButton
-        ].forEach {
+        ]
+
+        controls.forEach {
             addSubview($0)
         }
+
+        suggestionList.isHidden = true
+
+        addSubview(
+            suggestionList,
+            positioned: .above,
+            relativeTo: nil
+        )
     }
 
     private func setupCallbacks() {
@@ -347,6 +361,10 @@ private final class FluentPanelView: NSView, NSTextFieldDelegate {
             self.copyNotice = message
             self.updateFooter()
         }
+
+        suggestionList.onChoose = { [weak self] word in
+            self?.applySuggestion(word)
+        }
     }
 
     override func layout() {
@@ -359,7 +377,6 @@ private final class FluentPanelView: NSView, NSTextFieldDelegate {
             return
         }
 
-        // 入力部：90pt
         queryField.frame = NSRect(
             x: 16,
             y: 20,
@@ -381,7 +398,6 @@ private final class FluentPanelView: NSView, NSTextFieldDelegate {
             height: 16
         )
 
-        // タブ部：48pt
         tabs.frame = NSRect(
             x: 16,
             y: 98,
@@ -389,7 +405,6 @@ private final class FluentPanelView: NSView, NSTextFieldDelegate {
             height: 32
         )
 
-        // 下部ステータス：50pt
         let footerY = max(138, height - 50)
 
         iconScrollView.frame = NSRect(
@@ -400,14 +415,14 @@ private final class FluentPanelView: NSView, NSTextFieldDelegate {
         )
 
         keyLabel.frame = NSRect(
-            x: 12,
+            x: 14,
             y: footerY + 5,
             width: max(1, width - 130),
             height: 18
         )
 
         statusLabel.frame = NSRect(
-            x: 12,
+            x: 14,
             y: footerY + 27,
             width: max(1, width - 130),
             height: 17
@@ -421,6 +436,7 @@ private final class FluentPanelView: NSView, NSTextFieldDelegate {
         )
 
         iconScrollView.resizeDocument()
+        positionSuggestionList()
     }
 
     override func draw(_ dirtyRect: NSRect) {
@@ -445,11 +461,37 @@ private final class FluentPanelView: NSView, NSTextFieldDelegate {
 
     // MARK: リソース読み込み
 
-    private func compareIconItemsByKey(
-        _ lhs: IconItem,
-        _ rhs: IconItem
-    ) -> Bool {
-        lhs.key < rhs.key
+    private func bundledJSONURL(names: [String]) -> URL? {
+        for name in names {
+            if let url = Bundle.main.url(
+                forResource: name,
+                withExtension: "json",
+                subdirectory: "json"
+            ) {
+                return url
+            }
+
+            if let url = Bundle.main.url(
+                forResource: name,
+                withExtension: "json",
+                subdirectory: "Resources/json"
+            ) {
+                return url
+            }
+
+            if let url = Bundle.main.url(
+                forResource: name,
+                withExtension: "json"
+            ) {
+                return url
+            }
+        }
+
+        return nil
+    }
+
+    private func resourceURL(for style: IconStyle) -> URL? {
+        bundledJSONURL(names: style.resourceCandidates)
     }
 
     private func loadResources() {
@@ -458,18 +500,7 @@ private final class FluentPanelView: NSView, NSTextFieldDelegate {
             searchResults[style] = []
             fonts[style] = resolveFont(for: style)
 
-            // Resources/jsonを優先。
-            // Xcodeのコピー設定で直下に置かれた場合にも対応します。
-            let url = Bundle.main.url(
-                forResource: style.resourceName,
-                withExtension: "json",
-                subdirectory: "json"
-            ) ?? Bundle.main.url(
-                forResource: style.resourceName,
-                withExtension: "json"
-            )
-
-            guard let url = url else {
+            guard let url = resourceURL(for: style) else {
                 let message =
                     "\(style.resourceName).json が見つかりません"
 
@@ -481,12 +512,13 @@ private final class FluentPanelView: NSView, NSTextFieldDelegate {
             do {
                 let data = try Data(contentsOf: url)
 
-                let mapping = try decodeMapping(
-                    from: data,
-                    for: style
+                let mapping = try JSONDecoder().decode(
+                    [String: UInt32].self,
+                    from: data
                 )
 
                 var parsedItems: [IconItem] = []
+                parsedItems.reserveCapacity(mapping.count)
 
                 for (key, value) in mapping {
                     if let item = IconItem(
@@ -497,15 +529,19 @@ private final class FluentPanelView: NSView, NSTextFieldDelegate {
                     }
                 }
 
-                parsedItems.sort(by: compareIconItemsByKey)
+                parsedItems.sort {
+                    $0.key < $1.key
+                }
 
                 allItems[style] = parsedItems
 
                 if parsedItems.count != mapping.count {
+                    let excludedCount =
+                        mapping.count - parsedItems.count
+
                     print(
                         "[Fluent Search] \(style.rawValue): " +
-                        "無効なUnicode値を" +
-                        "\(mapping.count - parsedItems.count)件除外"
+                        "無効なUnicode値を\(excludedCount)件除外"
                     )
                 }
             } catch {
@@ -519,90 +555,33 @@ private final class FluentPanelView: NSView, NSTextFieldDelegate {
         }
     }
 
-    private func decodeMapping(
-        from data: Data,
-        for style: IconStyle
-    ) throws -> [String: UInt32] {
-        // 既存4タブは従来どおり、数値のJSONを読み込みます。
-        guard style.usesHexCodepoint else {
-            return try JSONDecoder().decode(
-                [String: UInt32].self,
-                from: data
-            )
+    private func normalizedFontName(_ value: String) -> String {
+        let filtered = value.lowercased().filter {
+            $0.isLetter || $0.isNumber
         }
 
-        // 追加2タブは、16進文字列のJSONを読み込みます。
-        let hexMapping = try JSONDecoder().decode(
-            [String: String].self,
-            from: data
-        )
-
-        var mapping: [String: UInt32] = [:]
-        mapping.reserveCapacity(hexMapping.count)
-
-        var invalidCount = 0
-
-        for (key, value) in hexMapping {
-            var hex = value.trimmingCharacters(
-                in: .whitespacesAndNewlines
-            )
-
-            // E700 / e700 / 0xE700 / 0XE700 に対応。
-            if hex.lowercased().hasPrefix("0x") {
-                hex = String(hex.dropFirst(2))
-            }
-
-            guard let codePoint = UInt32(hex, radix: 16) else {
-                invalidCount += 1
-
-                print(
-                    "[Fluent Search] \(style.rawValue): " +
-                    "無効な16進値 \(key) = \(value)"
-                )
-
-                continue
-            }
-
-            mapping[key] = codePoint
-        }
-
-        if invalidCount > 0 {
-            print(
-                "[Fluent Search] \(style.rawValue): " +
-                "無効な16進値を\(invalidCount)件除外"
-            )
-        }
-
-        return mapping
+        return String(filtered)
     }
 
     private func resolveFont(for style: IconStyle) -> NSFont? {
-        let candidates = style.fontCandidates
-
-        // PostScript名・ファミリー名など、候補を順番に試します。
-        for name in candidates {
+        for name in style.fontCandidates {
             if let font = NSFont(name: name, size: 36) {
                 return font
             }
         }
 
-        func normalizedName(_ value: String) -> String {
-            let characters = value.lowercased().filter { character in
-                character.isLetter || character.isNumber
-            }
-
-            return String(characters)
-        }
-
         let expectedNames = Set(
-            candidates.map { normalizedName($0) }
+            style.fontCandidates.map {
+                normalizedFontName($0)
+            }
         )
 
         let manager = NSFontManager.shared
 
-        // 空白やハイフンの違いを吸収します。
         for name in manager.availableFonts {
-            guard expectedNames.contains(normalizedName(name)) else {
+            guard expectedNames.contains(
+                normalizedFontName(name)
+            ) else {
                 continue
             }
 
@@ -611,12 +590,13 @@ private final class FluentPanelView: NSView, NSTextFieldDelegate {
             }
         }
 
-        // ファミリー名とPostScript名が異なる場合。
         for family in manager.availableFontFamilies {
-            guard expectedNames.contains(normalizedName(family)),
-                  let members = manager.availableMembers(
-                    ofFontFamily: family
-                  ) else {
+            guard expectedNames.contains(
+                normalizedFontName(family)
+            ),
+            let members = manager.availableMembers(
+                ofFontFamily: family
+            ) else {
                 continue
             }
 
@@ -636,50 +616,306 @@ private final class FluentPanelView: NSView, NSTextFieldDelegate {
 
         print(
             "[Fluent Search] フォント未検出: " +
-            "\(style.rawValue) / \(candidates.joined(separator: ", "))"
+            style.resourceName
         )
 
         return nil
     }
 
-    // MARK: 検索
+    // MARK: サジェスト読み込み
+
+    private func loadSuggestions() {
+        suggestionWords = []
+
+        guard let url = bundledJSONURL(
+            names: ["suggestion"]
+        ) else {
+            print(
+                "[Fluent Search] suggestion.json が見つかりません。" +
+                "サジェストなしで動作します。"
+            )
+            return
+        }
+
+        do {
+            let data = try Data(contentsOf: url)
+
+            let source = try JSONDecoder().decode(
+                [String].self,
+                from: data
+            )
+
+            var seen = Set<String>()
+            var words: [SuggestionWord] = []
+            words.reserveCapacity(source.count)
+
+            for value in source {
+                let text = value.trimmingCharacters(
+                    in: .whitespacesAndNewlines
+                )
+
+                guard !text.isEmpty else {
+                    continue
+                }
+
+                let searchText = text.lowercased()
+
+                guard seen.insert(searchText).inserted else {
+                    continue
+                }
+
+                words.append(
+                    SuggestionWord(
+                        text: text,
+                        searchText: searchText
+                    )
+                )
+            }
+
+            words.sort {
+                $0.searchText < $1.searchText
+            }
+
+            suggestionWords = words
+
+            print(
+                "[Fluent Search] サジェスト: " +
+                "\(words.count)件読み込み済み"
+            )
+        } catch {
+            print(
+                "[Fluent Search] suggestion.json 読み込み失敗: " +
+                error.localizedDescription
+            )
+        }
+    }
+
+    // MARK: サジェスト表示
+
+    private func trailingWordRange(
+        in text: String
+    ) -> Range<String.Index>? {
+        guard let lastCharacter = text.last,
+              !lastCharacter.isWhitespace else {
+            return nil
+        }
+
+        let start: String.Index
+
+        if let separator = text.lastIndex(
+            where: { $0.isWhitespace }
+        ) {
+            start = text.index(after: separator)
+        } else {
+            start = text.startIndex
+        }
+
+        return start..<text.endIndex
+    }
+
+    private func matchingSuggestions(
+        for word: String
+    ) -> [String] {
+        let query = word.lowercased()
+
+        var matches: [String] = []
+        matches.reserveCapacity(maximumSuggestionCount)
+
+        // 先頭一致を優先します。
+        for candidate in suggestionWords {
+            guard candidate.searchText.hasPrefix(query) else {
+                continue
+            }
+
+            matches.append(candidate.text)
+
+            if matches.count == maximumSuggestionCount {
+                return matches
+            }
+        }
+
+        // 残りの枠に部分一致を追加します。
+        for candidate in suggestionWords {
+            guard !candidate.searchText.hasPrefix(query),
+                  candidate.searchText.contains(query) else {
+                continue
+            }
+
+            matches.append(candidate.text)
+
+            if matches.count == maximumSuggestionCount {
+                break
+            }
+        }
+
+        return matches
+    }
+
+    private func updateSuggestions() {
+        guard !isApplyingSuggestion,
+              !suggestionWords.isEmpty,
+              let editor = queryField.currentEditor() as? NSTextView,
+              !editor.hasMarkedText() else {
+            hideSuggestions()
+            return
+        }
+
+        let input = queryField.stringValue
+
+        guard let range = trailingWordRange(in: input) else {
+            hideSuggestions()
+            return
+        }
+
+        let word = String(input[range])
+
+        guard word.count >= minimumQueryLength else {
+            hideSuggestions()
+            return
+        }
+
+        let matches = matchingSuggestions(for: word)
+
+        guard !matches.isEmpty else {
+            hideSuggestions()
+            return
+        }
+
+        suggestionSourceText = input
+        suggestionList.setSuggestions(matches)
+
+        positionSuggestionList()
+        suggestionList.isHidden = false
+    }
+
+    private func positionSuggestionList() {
+        suggestionList.frame = NSRect(
+            x: queryField.frame.minX,
+            y: queryField.frame.maxY + 4,
+            width: queryField.frame.width,
+            height: suggestionList.preferredHeight
+        )
+    }
+
+    private func hideSuggestions() {
+        suggestionList.isHidden = true
+        suggestionSourceText = nil
+    }
+
+    private func applySuggestion(_ word: String) {
+        let input = queryField.stringValue
+
+        guard input == suggestionSourceText,
+              let range = trailingWordRange(in: input),
+              let editor = queryField.currentEditor() as? NSTextView,
+              !editor.hasMarkedText() else {
+            hideSuggestions()
+            return
+        }
+
+        let replacementRange = NSRange(range, in: input)
+
+        isApplyingSuggestion = true
+
+        defer {
+            isApplyingSuggestion = false
+        }
+
+        hideSuggestions()
+
+        // 入力中の末尾単語だけを置き換えます。
+        editor.insertText(
+            word,
+            replacementRange: replacementRange
+        )
+
+        let insertionLocation =
+            replacementRange.location + (word as NSString).length
+
+        editor.setSelectedRange(
+            NSRange(
+                location: insertionLocation,
+                length: 0
+            )
+        )
+
+        updateSearchButtonState()
+    }
+
+    // MARK: テキスト入力
+
+    private func updateSearchButtonState() {
+        searchButton.isEnabled =
+            normalizedQuery.count >= minimumQueryLength
+    }
+
+    func controlTextDidBeginEditing(_ notification: Notification) {
+        updateSearchButtonState()
+        updateSuggestions()
+    }
 
     func controlTextDidChange(_ notification: Notification) {
-        searchButton.isEnabled = normalizedQuery.count > 2
+        updateSearchButtonState()
+
+        guard !isApplyingSuggestion else {
+            return
+        }
+
+        updateSuggestions()
     }
+
+    func controlTextDidEndEditing(_ notification: Notification) {
+        hideSuggestions()
+    }
+
+    func control(
+        _ control: NSControl,
+        textView: NSTextView,
+        doCommandBy commandSelector: Selector
+    ) -> Bool {
+        guard control === queryField,
+              !textView.hasMarkedText() else {
+            return false
+        }
+
+        if commandSelector == #selector(NSResponder.cancelOperation(_:)),
+           !suggestionList.isHidden {
+            hideSuggestions()
+            return true
+        }
+
+        return false
+    }
+
+    // MARK: 検索
 
     @objc private func runSearch(_ sender: Any?) {
         let query = normalizedQuery
 
-        guard query.count > 2 else {
+        guard query.count >= minimumQueryLength else {
             return
         }
 
+        if let editor = queryField.currentEditor() as? NSTextView,
+           editor.hasMarkedText() {
+            return
+        }
+
+        hideSuggestions()
+
         let words = query
-            .split { character in
-                character.isWhitespace
-            }
-            .map { word in
-                String(word)
-            }
+            .split(whereSeparator: { $0.isWhitespace })
+            .map { String($0) }
 
         hasSearched = true
         copyNotice = nil
 
-        // 全スタイルの結果をここで作り、
-        // タブ切り替えでは再検索しません。
         for style in IconStyle.allCases {
             let source = allItems[style] ?? []
 
-            if let exact = source.first(where: {
-                $0.searchKey == query
-            }) {
-                searchResults[style] = [exact]
-            } else {
-                searchResults[style] = source.filter { item in
-                    words.allSatisfy { word in
-                        item.searchKey.contains(word)
-                    }
+            searchResults[style] = source.filter { item in
+                words.allSatisfy { word in
+                    item.searchText.contains(word)
                 }
             }
         }
@@ -689,6 +925,7 @@ private final class FluentPanelView: NSView, NSTextFieldDelegate {
     }
 
     @objc private func changeTab(_ sender: Any?) {
+        hideSuggestions()
         showCurrentResults()
         window?.makeFirstResponder(grid)
     }
@@ -718,6 +955,7 @@ private final class FluentPanelView: NSView, NSTextFieldDelegate {
     // MARK: コピー・状態表示
 
     @objc private func copySelection(_ sender: Any?) {
+        hideSuggestions()
         window?.makeFirstResponder(grid)
         grid.copy(sender)
     }
@@ -758,7 +996,14 @@ private final class FluentPanelView: NSView, NSTextFieldDelegate {
             message = error
         } else if !hasSearched {
             let count = allItems[style]?.count ?? 0
-            message = "\(style.rawValue)：\(count)件読み込み済み"
+
+            let fontNotice = fonts[style] == nil
+                ? " ／ フォント未検出"
+                : ""
+
+            message =
+                "\(style.rawValue)：\(count)件読み込み済み" +
+                fontNotice
         } else {
             let count = searchResults[style]?.count ?? 0
 
@@ -775,8 +1020,120 @@ private final class FluentPanelView: NSView, NSTextFieldDelegate {
     }
 }
 
+// MARK: - サジェスト候補一覧
+
+@MainActor
+private final class SuggestionListView: NSView {
+    private let rowHeight: CGFloat = 26
+    private let padding: CGFloat = 4
+
+    private var words: [String] = []
+    private var buttons: [NSButton] = []
+
+    var onChoose: ((String) -> Void)?
+
+    var preferredHeight: CGFloat {
+        guard !words.isEmpty else {
+            return 0
+        }
+
+        return padding * 2 + CGFloat(words.count) * rowHeight
+    }
+
+    override var isFlipped: Bool {
+        true
+    }
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        wantsLayer = true
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:)は使用しません")
+    }
+
+    func setSuggestions(_ values: [String]) {
+        words = values
+
+        for button in buttons {
+            button.removeFromSuperview()
+        }
+
+        buttons.removeAll(keepingCapacity: true)
+
+        for (index, word) in values.enumerated() {
+            let button = NSButton(
+                title: word,
+                target: self,
+                action: #selector(chooseSuggestion(_:))
+            )
+
+            button.tag = index
+            button.font = .systemFont(ofSize: 13)
+            button.alignment = .left
+            button.isBordered = false
+            button.setButtonType(.momentaryPushIn)
+
+            // 候補クリックで検索欄のフォーカスを奪いません。
+            button.refusesFirstResponder = true
+
+            button.cell?.lineBreakMode = .byTruncatingTail
+            button.toolTip = word
+
+            addSubview(button)
+            buttons.append(button)
+        }
+
+        needsLayout = true
+        needsDisplay = true
+    }
+
+    override func layout() {
+        super.layout()
+
+        for (index, button) in buttons.enumerated() {
+            button.frame = NSRect(
+                x: 8,
+                y: padding + CGFloat(index) * rowHeight,
+                width: max(1, bounds.width - 16),
+                height: rowHeight
+            )
+        }
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        let rect = bounds.insetBy(dx: 0.5, dy: 0.5)
+
+        let background = NSBezierPath(
+            roundedRect: rect,
+            xRadius: 7,
+            yRadius: 7
+        )
+
+        NSColor.controlBackgroundColor.setFill()
+        background.fill()
+
+        NSColor.separatorColor.setStroke()
+        background.lineWidth = 1
+        background.stroke()
+    }
+
+    @objc private func chooseSuggestion(_ sender: NSButton) {
+        let index = sender.tag
+
+        guard words.indices.contains(index) else {
+            return
+        }
+
+        let word = words[index]
+        onChoose?(word)
+    }
+}
+
 // MARK: - 縦スクロール専用
 
+@MainActor
 private final class IconScrollView: NSScrollView {
     let grid = IconGridView(frame: .zero)
 
@@ -807,55 +1164,19 @@ private final class IconScrollView: NSScrollView {
     }
 
     func resizeDocument() {
-        let availableWidth = max(1, contentSize.width)
-
-        let columns = max(
-            1,
-            Int(
-                max(0, availableWidth - grid.inset * 2)
-                / grid.cellSize
-            )
-        )
-
-        let rows = max(
-            1,
-            (grid.items.count + columns - 1) / columns
-        )
-
-        let documentHeight = max(
-            contentSize.height,
-            CGFloat(rows) * grid.cellSize + grid.inset * 2
-        )
-
-        let newSize = NSSize(
-            width: availableWidth,
-            height: documentHeight
-        )
-
-        if grid.columns != columns {
-            grid.columns = columns
-            grid.needsDisplay = true
-        }
-
-        if grid.frame.size != newSize {
-            grid.setFrameSize(newSize)
-            grid.needsDisplay = true
-        }
+        grid.resizeToFitViewport(contentView.bounds.size)
     }
 }
 
 // MARK: - アイコングリッド
 
+@MainActor
 private final class IconGridView: NSView, NSMenuItemValidation {
-    let cellSize: CGFloat = 64
-    let inset: CGFloat = 8
+    private let cellSize: CGFloat = 64
+    private let inset: CGFloat = 16
 
-    var columns = 1
-
-    private(set) var items: [IconItem] = []
-
-    var onSelectionChanged: (() -> Void)?
-    var onCopyFinished: ((String) -> Void)?
+    private var columns = 1
+    private var items: [IconItem] = []
 
     private var iconFont: NSFont?
     private var showNoMatch = false
@@ -864,6 +1185,9 @@ private final class IconGridView: NSView, NSMenuItemValidation {
     private var anchorIndex: Int?
     private var focusedIndex: Int?
     private var dragAnchor: Int?
+
+    var onSelectionChanged: (() -> Void)?
+    var onCopyFinished: ((String) -> Void)?
 
     var selectedItems: [IconItem] {
         selectedIndexes.compactMap { index in
@@ -898,8 +1222,6 @@ private final class IconGridView: NSView, NSMenuItemValidation {
 
         dragAnchor = nil
 
-        // 結果があれば先頭を選択。
-        // 完全一致なら、検索直後にCommand+Cできます。
         if items.isEmpty {
             selectedIndexes = IndexSet()
             anchorIndex = nil
@@ -911,6 +1233,38 @@ private final class IconGridView: NSView, NSMenuItemValidation {
         }
 
         notifySelectionChanged()
+    }
+
+    func resizeToFitViewport(_ viewport: NSSize) {
+        let width = max(1, viewport.width)
+
+        let newColumns = max(
+            1,
+            Int(max(0, width - inset * 2) / cellSize)
+        )
+
+        let rowCount =
+            (items.count + newColumns - 1) / newColumns
+
+        let height = max(
+            max(1, viewport.height),
+            inset * 2 + CGFloat(rowCount) * cellSize
+        )
+
+        let newSize = NSSize(
+            width: width,
+            height: height
+        )
+
+        let columnsChanged = columns != newColumns
+        columns = newColumns
+
+        if frame.size != newSize {
+            setFrameSize(newSize)
+            needsDisplay = true
+        } else if columnsChanged {
+            needsDisplay = true
+        }
     }
 
     // MARK: 描画
@@ -954,7 +1308,8 @@ private final class IconGridView: NSView, NSMenuItemValidation {
             return
         }
 
-        let rowCount = (items.count + columns - 1) / columns
+        let rowCount =
+            (items.count + columns - 1) / columns
 
         let firstRow = max(
             0,
@@ -976,7 +1331,6 @@ private final class IconGridView: NSView, NSMenuItemValidation {
         let displayFont = iconFont
             ?? NSFont.systemFont(ofSize: 36)
 
-        // 画面内にある行だけを描画します。
         for row in firstRow...lastRow {
             for column in 0..<columns {
                 let index = row * columns + column
@@ -1056,13 +1410,18 @@ private final class IconGridView: NSView, NSMenuItemValidation {
         let row = Int(y / cellSize)
         let index = row * columns + column
 
-        return items.indices.contains(index) ? index : nil
+        return items.indices.contains(index)
+            ? index
+            : nil
     }
 
     override func mouseDown(with event: NSEvent) {
         window?.makeFirstResponder(self)
 
-        let point = convert(event.locationInWindow, from: nil)
+        let point = convert(
+            event.locationInWindow,
+            from: nil
+        )
 
         guard let index = itemIndex(at: point) else {
             selectedIndexes = IndexSet()
@@ -1086,6 +1445,7 @@ private final class IconGridView: NSView, NSMenuItemValidation {
         } else if event.modifierFlags.contains(.shift) {
             let anchor = anchorIndex ?? index
 
+            anchorIndex = anchor
             selectRange(from: anchor, to: index)
             dragAnchor = anchor
         } else {
@@ -1105,7 +1465,10 @@ private final class IconGridView: NSView, NSMenuItemValidation {
 
         _ = autoscroll(with: event)
 
-        let point = convert(event.locationInWindow, from: nil)
+        let point = convert(
+            event.locationInWindow,
+            from: nil
+        )
 
         guard let index = itemIndex(at: point) else {
             return
@@ -1113,6 +1476,7 @@ private final class IconGridView: NSView, NSMenuItemValidation {
 
         selectRange(from: anchor, to: index)
         focusedIndex = index
+
         notifySelectionChanged()
     }
 
@@ -1136,8 +1500,9 @@ private final class IconGridView: NSView, NSMenuItemValidation {
 
     // MARK: キーボード
 
-    override func performKeyEquivalent(with event: NSEvent) -> Bool {
-        // 入力欄でのCommand+CやCommand+Aを奪わないようにします。
+    override func performKeyEquivalent(
+        with event: NSEvent
+    ) -> Bool {
         guard window?.firstResponder === self else {
             return super.performKeyEquivalent(with: event)
         }
@@ -1178,16 +1543,12 @@ private final class IconGridView: NSView, NSMenuItemValidation {
         switch event.keyCode {
         case 123:
             offset = -1
-
         case 124:
             offset = 1
-
         case 125:
             offset = columns
-
         case 126:
             offset = -columns
-
         default:
             super.keyDown(with: event)
             return
@@ -1215,15 +1576,20 @@ private final class IconGridView: NSView, NSMenuItemValidation {
         }
 
         focusedIndex = next
-        notifySelectionChanged()
 
+        notifySelectionChanged()
         _ = scrollToVisible(cellRect(at: next))
     }
 
     @objc override func selectAll(_ sender: Any?) {
-        selectedIndexes = IndexSet(integersIn: 0..<items.count)
+        selectedIndexes = IndexSet(
+            integersIn: 0..<items.count
+        )
+
         anchorIndex = items.isEmpty ? nil : 0
-        focusedIndex = items.isEmpty ? nil : items.count - 1
+        focusedIndex = items.isEmpty
+            ? nil
+            : items.count - 1
 
         notifySelectionChanged()
     }
@@ -1238,12 +1604,9 @@ private final class IconGridView: NSView, NSMenuItemValidation {
             return
         }
 
-        // マス目やキー名は含めず、文字だけを連結します。
-        // コピー順は表示順、つまりキー名の昇順です。
-        let plainText = chosen.map {
-            $0.character
-        }
-        .joined()
+        let plainText = chosen
+            .map { $0.character }
+            .joined()
 
         let copyFont = iconFont
             ?? NSFont.systemFont(ofSize: 36)
@@ -1252,7 +1615,6 @@ private final class IconGridView: NSView, NSMenuItemValidation {
             string: plainText,
             attributes: [
                 .font: copyFont,
-                // ダークモードでも貼り付け文字が白にならないよう固定。
                 .foregroundColor: NSColor.black
             ]
         )
@@ -1264,11 +1626,11 @@ private final class IconGridView: NSView, NSMenuItemValidation {
                     length: attributedText.length
                 ),
                 documentAttributes: [
-                    .documentType: NSAttributedString.DocumentType.rtf
+                    .documentType:
+                        NSAttributedString.DocumentType.rtf
                 ]
             )
 
-            // コピーするたびに新しいPasteboardItemを作ります。
             let pasteboardItem = NSPasteboardItem()
 
             let rtfOK = pasteboardItem.setData(
@@ -1307,14 +1669,16 @@ private final class IconGridView: NSView, NSMenuItemValidation {
             }
         } catch {
             onCopyFinished?(
-                "RTF生成に失敗しました: \(error.localizedDescription)"
+                "RTF生成に失敗しました: " +
+                error.localizedDescription
             )
 
             NSSound.beep()
         }
     }
 
-    // 標準の「編集 → コピー」「すべてを選択」に対応。
+    // MARK: メニューの有効・無効
+
     func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
         if menuItem.action == #selector(copy(_:)) {
             return !selectedIndexes.isEmpty
